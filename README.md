@@ -30,8 +30,12 @@ squish /path/to/data -o backup.sqsh
 # Create an archive with a faster compression level
 squish /path/to/data -o backup.sqsh -c 3
 
+# Reusing an output name you gave with -o is refused with a popup (GUI run) or a log
+# error: an existing archive is never appended to. A name squish picks itself, when the
+# one it would use is taken, is renamed to a unique `archive-<date>-<n>.sqsh` instead.
 # Ask for the archive name and level in a dialog first (KDE: "Build with options")
 squish --prompt /path/to/data
+squish /path/to/data -v           # show mksquashfs's own output, no dialog
 
 # Mount an archive to a managed mountpoint (auto-verifies checksum)
 squish -m backup.sqsh
@@ -60,6 +64,7 @@ cd "$(squish -m --print-mountpoint backup.sqsh)"
 ```bash
 # Extract an archive (verifies checksum first)
 unsquish backup.sqsh -o ./extracted_data
+unsquish backup.sqsh -o ./extracted_data -v   # show unsquashfs's own output, no dialog
 
 # List contents without extracting
 unsquish --list backup.sqsh
