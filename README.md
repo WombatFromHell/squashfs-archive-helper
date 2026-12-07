@@ -121,6 +121,9 @@ queues plugin and shell jobs behind a running one, so a cancel without `--orphan
 fires once the build ends. The binding ships in `squish.yazi/keymap.example.toml`; `n v`
 verifies a checksum (`squish --pipe --check`) and reports the same progress the build and
 extract actions show.
+`n b` builds with the default target; `n B` (build-pick) instead asks for an archive name
+and compression level in yazi input boxes, mirroring `squish --prompt` — the CLI cannot
+prompt in `--pipe` mode. A blank level leaves squish's own default in place.
 
 ## Installation
 

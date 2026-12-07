@@ -45,6 +45,8 @@ local DRY = false
 local RECORDED = {}
 local FAKE_POPEN
 local FAKE_STATUS
+-- build-pick asks two questions in sequence; suites answer them from a queue.
+local FAKE_INPUTS
 local TICK = 0
 -- The plugin's status throttle reads the clock; the suite supplies it so a burst of
 -- lines can still produce one message per step.
@@ -60,7 +62,12 @@ ya = {
   end,
   emit = function(event) EMITS[#EMITS + 1] = event end,
   quote = shquote,
-  input = function() return "/tmp/extract_pick_dir", 1 end,
+  input = function()
+    if FAKE_INPUTS then
+      return table.remove(FAKE_INPUTS, 1) or "", 1
+    end
+    return "/tmp/extract_pick_dir", 1
+  end,
   which = function() return 1 end,
 }
 
@@ -474,6 +481,28 @@ assert(notif_has("unmount-tracked") and notif_has("jump") and notif_has("verify"
 reset()
 M.entry(nil, { args = { "bogus" } })
 assert(notif_has("Unknown action: bogus"), "unknown action reported")
+
+-- ── build-pick: name and level prompts reach the squish command ───────────
+DRY = true
+reset()
+local d3 = os.tmpname(); os.remove(d3); os.execute("mkdir -p " .. shquote(d3))
+cx.active.selected = { d3 }
+FAKE_INPUTS = { d3 .. ".sqsh", "5" }
+M.entry(nil, { args = { "build-pick" } })
+assert((last_cmd() or ""):match("%-c 5"), "build-pick passes the typed level as -c")
+assert(last_cmd():find(d3 .. ".sqsh", 1, true), "build-pick writes to the typed archive name")
+
+-- A non-numeric level is rejected before anything runs.
+reset()
+cx.active.selected = { d3 }
+FAKE_INPUTS = { "", "abc" }
+M.entry(nil, { args = { "build-pick" } })
+assert(notif_has("Compression level must be a number"), "build-pick rejects a non-numeric level")
+assert(#RECORDED == 0, "a rejected level runs nothing")
+FAKE_INPUTS = nil
+DRY = false
+os.execute("rm -rf " .. shquote(d3))
+
 
 -- Real archives, real extracts and the lock root all live under /tmp; leaving them
 -- behind means a suite run dirties the machine and a later run sees an earlier archive.
