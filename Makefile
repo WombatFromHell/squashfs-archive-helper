@@ -1,5 +1,5 @@
 PROJECT = squashfs-archive-helper
-VERSION = 1.6.10
+VERSION = 1.6.11
 #
 SRC_DIR = src
 ASSET_DIR = assets
