@@ -125,6 +125,10 @@ extract actions show.
 and compression level in yazi input boxes, mirroring `squish --prompt` — the CLI cannot
 prompt in `--pipe` mode. A blank level leaves squish's own default in place.
 
+Both flows pass `-f`, so an existing archive (or extraction directory chosen in
+extract-pick) is overwritten with a fresh one instead of refused — the CLI's refusal
+default still applies outside yazi.
+
 ## Installation
 
 ### Using Release Archive

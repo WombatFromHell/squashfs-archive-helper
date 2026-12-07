@@ -491,6 +491,7 @@ FAKE_INPUTS = { d3 .. ".sqsh", "5" }
 M.entry(nil, { args = { "build-pick" } })
 assert((last_cmd() or ""):match("%-c 5"), "build-pick passes the typed level as -c")
 assert(last_cmd():find(d3 .. ".sqsh", 1, true), "build-pick writes to the typed archive name")
+assert((last_cmd() or ""):match("%-%-pipe%s+%-f"), "build passes -f by default: a collision overwrites, not dodges")
 
 -- A non-numeric level is rejected before anything runs.
 reset()
@@ -502,6 +503,21 @@ assert(#RECORDED == 0, "a rejected level runs nothing")
 FAKE_INPUTS = nil
 DRY = false
 os.execute("rm -rf " .. shquote(d3))
+
+
+-- ── -f scoping: extract-pick forces overwrite; plain extract keeps the refusal ─
+DRY = true
+reset()
+cx.active.current.hovered = { url = d1 .. ".sqsh", name = "x.sqsh", cha = { is_dir = false } }
+FAKE_INPUTS = { "/tmp/extract_force_dir" }
+M.entry(nil, { args = { "extract-pick" } })
+assert((last_cmd() or ""):match("unsquish%.sh%s+%-%-pipe%s+%-f"), "extract-pick passes -f (overwrite flow)")
+reset()
+cx.active.current.hovered = { url = d1 .. ".sqsh", name = "x.sqsh", cha = { is_dir = false } }
+M.entry(nil, { args = { "extract" } })
+assert(not (last_cmd() or ""):match("%-f"), "plain extract keeps the no-overwrite default")
+FAKE_INPUTS = nil
+DRY = false
 
 
 -- Real archives, real extracts and the lock root all live under /tmp; leaving them

@@ -201,18 +201,23 @@ local function build_squish_cmd(items, target, level)
 	for _, u in ipairs(items) do
 		table.insert(sources, ya.quote(u))
 	end
-	local cmd = string.format("%s --pipe %s -o %s", CONFIG.squish_cmd, table.concat(sources, " "), ya.quote(target))
+	-- -f is the plugin default: the target comes from a prompt or an inferred
+	-- name, so a collision means overwrite (fresh), not dodge.
+	local cmd =
+		string.format("%s --pipe -f %s -o %s", CONFIG.squish_cmd, table.concat(sources, " "), ya.quote(target))
 	if level then
 		cmd = cmd .. " -c " .. level
 	end
 	return cmd
 end
 
-local function build_unsquish_cmd(file_url, extract_path)
+-- force adds -f: replace a non-empty output directory instead of refusing.
+local function build_unsquish_cmd(file_url, extract_path, force)
+	local flag = force and " -f" or ""
 	if extract_path and extract_path ~= "" then
-		return string.format("%s --pipe -o %s %s", CONFIG.unsquish_cmd, ya.quote(extract_path), ya.quote(file_url))
+		return string.format("%s --pipe%s -o %s %s", CONFIG.unsquish_cmd, flag, ya.quote(extract_path), ya.quote(file_url))
 	end
-	return string.format("%s --pipe %s", CONFIG.unsquish_cmd, ya.quote(file_url))
+	return string.format("%s --pipe%s %s", CONFIG.unsquish_cmd, flag, ya.quote(file_url))
 end
 
 local function build_mount_cmd(file_url)
@@ -437,8 +442,8 @@ local function run_build_pick(items)
 	do_build(items, target, level ~= "" and level or nil)
 end
 
-local function run_extract(file_url, extract_path)
-	local cmd = build_unsquish_cmd(file_url, extract_path)
+local function run_extract(file_url, extract_path, force)
+	local cmd = build_unsquish_cmd(file_url, extract_path, force)
 	run_progress_op(
 		cmd,
 		NOTIFY_IDS.EXTRACT,
@@ -461,7 +466,8 @@ local function run_extract_pick(file_url)
 		return
 	end
 
-	run_extract(file_url, value)
+	-- extract-pick is the overwrite flow: -f replaces a non-empty target dir.
+	run_extract(file_url, value, true)
 end
 
 local function run_mount(file_url)
