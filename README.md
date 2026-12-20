@@ -85,6 +85,10 @@ The hash-file phases carry no percentages — writing or reading the `.sha256` i
 so a renderer shows the label alone: the plugin reports `Reading hash file...` and
 `Writing hash file...`.
 
+In yazi each phase renders as its own custom task: a gauge per phase in the task pane, the
+aggregate percentage in the statusbar, the phase name in the inspect view; only the final
+result notifies.
+
 ### One archive at a time
 
 A build, an extraction or a mount of the same archive runs one at a time — the lock
@@ -118,7 +122,10 @@ guessed.
 
 In yazi, `n c` cancels as a **shell** action with `--orphan`, not a plugin action: yazi
 queues plugin and shell jobs behind a running one, so a cancel without `--orphan` only
-fires once the build ends. The binding ships in `squish.yazi/keymap.example.toml`; `n v`
+fires once the build ends. Pressing `C` on a running task in yazi's task pane also stops
+the run live: the task holds a child scope, so pane-`C` cancels it without yazi killing
+the shell, and the plugin SIGTERMs the script — its trap takes the backend's process group
+down. The binding ships in `squish.yazi/keymap.example.toml`; `n v`
 verifies a checksum (`squish --pipe --check`) and reports the same progress the build and
 extract actions show.
 `n b` builds with the default target; `n B` (build-pick) instead asks for an archive name

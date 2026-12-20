@@ -22,3 +22,26 @@ setup() {
     run ! grep -q 'VERSION="dev"' "$dist/$script"
   done
 }
+
+@test "make install installs the yazi plugin only when a yazi config dir exists" {
+  run make -C "$stage" build
+  [[ $RC -eq 0 ]]
+  local dist="$stage/dist/squashfs-archive-helper"
+
+  # No yazi config: the plugin is skipped, install still succeeds.
+  local home1="$WORK/home1"
+  mkdir -p "$home1"
+  run env HOME="$home1" bash -c "cd '$dist' && ./install.sh"
+  [[ $RC -eq 0 ]]
+  [[ ! -e $home1/.config/yazi ]]
+
+  # With it: the version-stamped plugin lands in the plugins dir.
+  local home2="$WORK/home2"
+  mkdir -p "$home2/.config/yazi"
+  run env HOME="$home2" bash -c "cd '$dist' && ./install.sh"
+  [[ $RC -eq 0 ]]
+  local plugin="$home2/.config/yazi/plugins/squish.yazi/main.lua"
+  grep -q "local VERSION = \"$version\"" "$plugin"
+  # The keymap example ships beside the plugin so the merge source is installed too.
+  [[ -f $home2/.config/yazi/plugins/squish.yazi/keymap.example.toml ]]
+}

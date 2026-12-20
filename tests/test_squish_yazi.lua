@@ -39,26 +39,25 @@ local ENV_PREFIX = "XDG_RUNTIME_DIR=" .. shquote(RUNTIME) .. " "
 -- ── yazi runtime stubs ───────────────────────────────────────────────────────
 local NOTIFS = {}
 local LEVELS = {}
-local IDS = {}
 local EMITS = {}
+local TASKS = {}
 local DRY = false
 local RECORDED = {}
 local FAKE_POPEN
 local FAKE_STATUS
 -- build-pick asks two questions in sequence; suites answer them from a queue.
 local FAKE_INPUTS
-local TICK = 0
--- The plugin's status throttle reads the clock; the suite supplies it so a burst of
--- lines can still produce one message per step.
-os.time = function() return TICK end
+-- Live-cancel fixtures: FAKE_CHILD replaces the spawned child with a canned
+-- queue; CANCEL_AT makes scope:cancelled() true from that call onward;
+-- FAKE_TERMINATE is terminate()'s canned return (nil -> true).
+local FAKE_CHILD, FAKE_TERMINATE, CANCEL_AT
+local TERMINATED, cancel_calls = 0, 0
 
 ya = {
   sync = function(fn) return fn end,
-  sleep = function() end,
   notify = function(t)
     NOTIFS[#NOTIFS + 1] = t.content
     LEVELS[#LEVELS + 1] = t.level
-    IDS[#IDS + 1] = t.id
   end,
   emit = function(event) EMITS[#EMITS + 1] = event end,
   quote = shquote,
@@ -69,6 +68,62 @@ ya = {
     return "/tmp/extract_pick_dir", 1
   end,
   which = function() return 1 end,
+  -- One record per spawned task: name, the ordered progress descriptors, log
+  -- lines, and succeed/fail calls. `seq` entries keep the workload-before-
+  -- processed order the gauge contract requires.
+  task = function(kind, opts)
+    local scope = opts and opts.scope
+    if scope then scope.__destructed = true end -- mlua take: consumes the scope userdata
+    local rec = {
+      kind = kind,
+      scope = scope,
+      progress = not not (opts and opts.progress),
+      name = nil,
+      seq = {},
+      logs = {},
+      succeeded = 0,
+      failed = nil,
+    }
+    TASKS[#TASKS + 1] = rec
+    function rec.progress(_, d)
+      if d.workload then rec.seq[#rec.seq + 1] = "w" .. d.workload end
+      if d.processed then rec.seq[#rec.seq + 1] = "p" .. d.processed end
+    end
+    function rec.log(_, line) rec.logs[#rec.logs + 1] = line end
+    function rec.succeed(_) rec.succeeded = rec.succeeded + 1 end
+    function rec.fail(_, reason) rec.failed = reason end
+    local builder = {}
+    function builder.name(_, t)
+      rec.name = t
+      return builder
+    end
+    function builder.spawn(_) return rec end
+    return builder
+  end,
+}
+
+-- rt.scope() returns the entry scope; the plugin hands tasks its :child() —
+-- a parent-scope cancel SIGKILLs the child via the Lua-state teardown race
+-- before the plugin could terminate(). Each :child() is a fresh userdata, and
+-- ya.task CONSUMES the scope handed to it (mlua take_userdata): a consumed
+-- scope raises on any later use, exactly as the real binding does.
+-- cancelled() counts calls so a suite can cancel at a deterministic loop
+-- iteration via CANCEL_AT.
+local function new_scope(is_child)
+  local s = { is_child = is_child }
+  function s:cancelled()
+    if self.__destructed then error("userdata has been destructed", 0) end
+    cancel_calls = cancel_calls + 1
+    return CANCEL_AT ~= nil and cancel_calls >= CANCEL_AT
+  end
+  return s
+end
+rt = {
+  scope = function()
+    local s = new_scope(false)
+    function s:child() return new_scope(true) end
+    return s
+  end,
 }
 
 fs = {
@@ -123,10 +178,32 @@ Command = setmetatable({}, {
         if v == "-c" then cmd = self.argv[i + 1]; break end
       end
       cmd = cmd or table.concat(self.argv, " ")
+      if FAKE_CHILD then
+        -- A canned child for the live-cancel suite: terminate() records the
+        -- call and returns FAKE_TERMINATE (nil -> true); wait() reaps as the
+        -- script would after TERM (exit 2).
+        local q, qi = FAKE_CHILD, 0
+        local function rd()
+          qi = qi + 1
+          local e = q[qi]; if not e then return nil, 2 end
+          return e[1], e[2]
+        end
+        return {
+          read_line = rd,
+          read_line_with = rd,
+          terminate = function()
+            TERMINATED = TERMINATED + 1
+            if FAKE_TERMINATE then return FAKE_TERMINATE[1], FAKE_TERMINATE[2] end
+            return true
+          end,
+          wait = function() return { success = false, code = 2 } end,
+        }
+      end
       if FAKE_STATUS then
         -- A canned exit code, so a suite can assert how one code is reported.
         return {
           read_line = function() return nil, 2 end,
+          read_line_with = function() return nil, 2 end,
           wait = function() return { success = FAKE_STATUS == 0, code = FAKE_STATUS } end,
           wait_with_output = function()
             return { status = { success = FAKE_STATUS == 0, code = FAKE_STATUS }, stderr = "", stdout = "" }
@@ -137,6 +214,7 @@ Command = setmetatable({}, {
         RECORDED[#RECORDED + 1] = cmd
         return {
           read_line = function() return nil, 2 end,
+          read_line_with = function() return nil, 2 end,
           wait = function() return { success = true } end,
           wait_with_output = function()
             return { status = { success = true }, stderr = "", stdout = "" }
@@ -159,16 +237,15 @@ Command = setmetatable({}, {
       for l in (err .. "\n"):gmatch("(.-)\n") do q[#q + 1] = { l .. "\n", 1 } end
       q[#q + 1] = { "", 2 }
       local i = 0
+      local function rd()
+        i = i + 1
+        local e = q[i]; if not e then return nil, 2 end
+        return e[1], e[2]
+      end
       return {
-        read_line = function()
-          -- One second per line: the plugin throttles status messages to one per
-          -- second, which a real run only reaches because progress is slow.
-          i = i + 1
-          TICK = TICK + 1
-          local e = q[i]; if not e then return nil, 2 end
-          return e[1], e[2]
-        end,
-        wait = function() return { success = ec == 0 } end,
+        read_line = rd,
+        read_line_with = rd, -- timeout is irrelevant to the canned queue
+        wait = function() return { success = ec == 0, code = ec } end,
         wait_with_output = function()
           return { status = { success = ec == 0 }, stderr = err, stdout = out }
         end,
@@ -186,7 +263,8 @@ local M = dofile(YAZI .. "/main.lua")
 M.setup(nil, { squish_cmd = SRC .. "/squish.sh", unsquish_cmd = SRC .. "/unsquish.sh", timeout = 1 })
 
 local function reset()
-  NOTIFS, EMITS, RECORDED, LEVELS, IDS = {}, {}, {}, {}, {}
+  NOTIFS, EMITS, RECORDED, LEVELS, TASKS = {}, {}, {}, {}, {}
+  TERMINATED, cancel_calls = 0, 0
   cx.active.selected, cx.active.current.hovered = {}, nil
 end
 local function last_cmd() return RECORDED[#RECORDED] end
@@ -277,10 +355,11 @@ M.entry(nil, { args = { "jump" } })
 assert(EMITS[#EMITS] == "tab_create", "jump emits tab_create")
 FAKE_POPEN = nil
 
--- ── hash phase shows up, and a second phase restarts the counter ────────────
+-- ── per-phase task gauges ───────────────────────────────────────────────────
 -- A fixture emitter stands in for squish/unsquish so the phase lines are exact:
--- hash 10/50/100, then extract 30/100. Without a per-phase reset, the extract
--- 30 would be suppressed by the hash run's last_pct.
+-- hash 10/50/100, then a second phase at 30/100. One task per phase: workload
+-- first, then processed deltas (never absolute), and the phase switch succeeds
+-- the finished task.
 local emitter = os.tmpname()
 local ef = io.open(emitter, "w")
 ef:write("#!/bin/sh\nprintf 'phase hash\n10\n50\n100\nphase extract\n30\n100\n'\n")
@@ -292,32 +371,58 @@ reset()
 local d2 = os.tmpname(); os.remove(d2); os.execute("mkdir -p " .. shquote(d2))
 cx.active.selected = { d2 }
 M.entry(nil, { args = { "build" } })
-assert(notif_has("Hashing: 40%"), "build shows hash progress")
-assert(notif_has("Hashing: 100%"), "build shows hash completion")
+assert(#TASKS == 2, "build creates one task per phase")
+local t1, t2 = TASKS[1], TASKS[2]
+assert(t1.name == "Squish: Hashing:", "each task is named for its phase")
+assert(t1.logs[1] == "Hashing:", "each task logs its phase")
+assert(t1.seq[1] == "w100", "workload is sent before any processed delta")
+assert(t1.seq[2] == "p10" and t1.seq[3] == "p40" and t1.seq[4] == "p50",
+  "processed carries deltas, not absolutes")
+assert(t1.succeeded == 1, "the phase switch succeeds the finished task")
+assert(t2.name == "Squish: Building:", "an unknown phase falls back to the action title")
+assert(t1.kind == "custom" and t1.scope and t1.scope.is_child and t1.progress
+    and t1.scope ~= t2.scope,
+  "tasks are custom, each holds a fresh child scope, and are gauged")
+assert(t2.seq[1] == "w100" and t2.seq[2] == "p30" and t2.seq[3] == "p70",
+  "the second phase counts from zero")
+assert(t2.seq[4] == "p0", "the gauge closes on success")
+assert(t1.failed == nil and t2.failed == nil, "no task is ever failed")
+assert(t2.succeeded == 1, "EOF succeeds the open task")
 assert(notif_has("Built"), "build (emitter) still notifies success")
 
 reset()
 cx.active.current.hovered = { url = d1 .. ".sqsh", name = "x.sqsh", cha = { is_dir = false } }
 M.entry(nil, { args = { "extract" } })
-assert(notif_has("Hashing: 40%"), "extract shows the verify-hash phase")
-assert(notif_has("Extracting: 20%"), "extract restarts its counter after hashing")
+assert(#TASKS == 2 and TASKS[1].name == "Squish: Hashing:", "extract's verify-hash phase is a task")
+assert(TASKS[2].name == "Squish: Extracting:", "extract's phase falls back to its own title")
 assert(notif_has("Extracted successfully"), "extract (emitter) still notifies success")
-local hash_at, extract_at = 0, 0
-for i, c in ipairs(NOTIFS) do
-  if c:find("Hashing", 1, true) and hash_at == 0 then hash_at = i end
-  if c:find("Extracting", 1, true) and extract_at == 0 then extract_at = i end
-end
-assert(hash_at > 0 and hash_at < extract_at, "hash progress comes before extract progress")
 
 reset()
 cx.active.current.hovered = { url = d1 .. ".sqsh", name = "x.sqsh", cha = { is_dir = false } }
 M.entry(nil, { args = { "mount" } })
-assert(notif_has("Hashing: 40%"), "mount shows hash progress instead of a stray dialog")
+assert(#TASKS == 2 and TASKS[1].name == "Squish: Hashing:", "mount streams its hash phase as a task")
 assert(notif_has("Mounted successfully"), "mount (emitter) notifies success")
 
--- ── hash file phases reach the user ────────────────────────────────────────
--- The hash file is read before the hash in a verify and written after it in a build.
--- Neither step streams percentages, so a bare `phase` marker has to notify on its own.
+-- ── a rewinding percentage clamps instead of underflowing ───────────────────
+-- processed is a u64 delta in the real API; a negative one would error. The
+-- clamp turns a rewind into a held gauge.
+local rewind_emitter = os.tmpname()
+local rf = io.open(rewind_emitter, "w")
+rf:write("#!/bin/sh\nprintf 'phase hash\n50\n30\n100\n'\n")
+rf:close()
+os.execute("chmod +x " .. shquote(rewind_emitter))
+M.setup(nil, { squish_cmd = rewind_emitter, unsquish_cmd = rewind_emitter, timeout = 1 })
+reset()
+cx.active.selected = { d2 }
+M.entry(nil, { args = { "build" } })
+assert(TASKS[1].seq[2] == "p50" and TASKS[1].seq[3] == "p0" and TASKS[1].seq[4] == "p70",
+  "a rewinding percentage clamps to a zero delta, never negative")
+os.execute("rm -f " .. shquote(rewind_emitter))
+
+-- ── silent phases still get a task ──────────────────────────────────────────
+-- The hash file is read before the hash in a verify and written after it in a
+-- build. Neither step streams percentages, so the task carries the phase and
+-- no progress.
 local build_emitter = os.tmpname()
 local bf = io.open(build_emitter, "w")
 bf:write("#!/bin/sh\nprintf 'phase hash\\n10\\n50\\n100\\nphase hashfile-write\\n'\n")
@@ -333,63 +438,28 @@ M.setup(nil, { squish_cmd = build_emitter, unsquish_cmd = build_emitter, timeout
 reset()
 cx.active.selected = { d2 }
 M.entry(nil, { args = { "build" } })
-assert(notif_has("Hashing: 100%"), "build (hash-file emitter) still reports hash progress")
-assert(notif_has("Writing hash file"), "build reports the hash file being written")
-local hash_at, write_at = 0, 0
-for i, c in ipairs(NOTIFS) do
-  if c:find("Hashing", 1, true) and hash_at == 0 then hash_at = i end
-  if c:find("Writing hash file", 1, true) then write_at = i end
-end
-assert(hash_at > 0 and write_at > hash_at, "the hash file write is reported after the hash")
--- Same notification id overwrites: percentages would erase the hash-file message.
-assert(IDS[write_at] ~= IDS[hash_at], "the hash file write gets its own notification")
+assert(#TASKS == 2 and TASKS[2].name == "Squish: Writing hash file...",
+  "the hash-file write is its own task")
+assert(TASKS[2].seq[1] == "w100" and TASKS[2].seq[2] == "p100",
+  "a silent phase's gauge closes on success instead of lingering at 0%")
+assert(notif_has("Built"), "build (hash-file emitter) still notifies success")
 
 M.setup(nil, { squish_cmd = check_emitter, unsquish_cmd = check_emitter, timeout = 1 })
 reset()
 cx.active.current.hovered = { url = d1 .. ".sqsh", name = "x.sqsh", cha = { is_dir = false } }
 M.entry(nil, { args = { "verify" } })
-assert(notif_has("Reading hash file"), "verify reports the hash file being read")
-assert(notif_has("Hashing: 40%"), "verify streams hash progress instead of a silent wait")
+assert(#TASKS == 2 and TASKS[1].name == "Squish: Reading hash file...",
+  "verify's hash-file read is a task")
+assert(#TASKS[1].seq == 1, "a silent phase reports no progress")
+assert(TASKS[2].name == "Squish: Hashing:" and TASKS[2].seq[1] == "w100",
+  "verify streams hash progress to the gauge")
 assert(notif_has("Checksum verified"), "verify (emitter) notifies verified")
-local read_at, vhash_at = 0, 0
-for i, c in ipairs(NOTIFS) do
-  if c:find("Reading hash file", 1, true) then read_at = i end
-  if c:find("Hashing", 1, true) and vhash_at == 0 then vhash_at = i end
-end
-assert(read_at > 0 and read_at < vhash_at, "the hash file read is reported before the hash")
-assert(IDS[read_at] ~= IDS[vhash_at], "the hash file read gets its own notification")
 
--- yazi keeps three notifications alive and drops anything beyond that, so a burst of
--- status lines must collapse into one and leave room for the result.
-local real_time = os.time
-os.time = function() return 1 end
-reset()
-cx.active.selected = { d2 }
-M.entry(nil, { args = { "build" } })
-os.time = real_time
-assert(notif_has("Reading hash file"), "the hash file step is stated even inside a burst")
-assert(notif_has("Built"), "the build result still reaches the user")
-local burst_pcts = 0
-for _, c in ipairs(NOTIFS) do
-	if c:match("%d%%") then
-		burst_pcts = burst_pcts + 1
-	end
-end
-assert(burst_pcts <= 1, "percentages collapse into one status line inside a burst")
-
--- ── cancel: `unsquish --cancel <file>`, and exit code 2 reads as cancelled ──
+-- ── exit code 2 reads as cancelled, not failed ──
 -- Code 2 is what unsquish returns when a run is stopped; telling the user
 -- "Extraction failed" over a partial directory they just cancelled is a lie.
 -- The emitter fixture above overwrote the commands, so name the real ones again.
 M.setup(nil, { squish_cmd = SRC .. "/squish.sh", unsquish_cmd = SRC .. "/unsquish.sh", timeout = 1 })
-DRY = true
-reset()
-cx.active.current.hovered = { url = d1 .. ".sqsh", name = "x.sqsh", cha = { is_dir = false } }
-M.entry(nil, { args = { "cancel" } })
-assert((last_cmd() or ""):match("unsquish%.sh%s+%-%-cancel%s+" .. shquote(d1 .. ".sqsh")),
-  "cancel command built as `unsquish --cancel <file>`")
-DRY = false
-
 reset()
 FAKE_STATUS = 2
 cx.active.current.hovered = { url = d1 .. ".sqsh", name = "x.sqsh", cha = { is_dir = false } }
@@ -407,32 +477,34 @@ assert(notif_has("Extraction failed"), "a real failure still reports failure")
 assert(last_level() == "error", "a real failure is an error")
 FAKE_STATUS = nil
 
--- ── build cancel: a hovered .sqsh names the archive; anything else asks the CLI ──
--- Async plugin contexts are isolated, so a cancel job cannot remember the build a
--- different job started, and a multi-item build's dated output may not exist yet.
--- The lock root knows who is running, so a bare --cancel is the honest question.
-DRY = true
+-- ── live cancel: pane C → child-scope cancel → SIGTERM + reap ───────────────
+-- The task holds a child scope, so pane `C` cancels it without tearing down
+-- the entry (which would SIGKILL the child before the plugin could act). The
+-- loop notices via scope:cancelled() and sends SIGTERM, which the script's
+-- trap turns into a backend-group kill; wait() reaps the exit-2 run.
 reset()
-local bdir = os.tmpname()
-os.remove(bdir)
-os.execute("mkdir -p " .. shquote(bdir))
-cx.active.current.hovered = { url = bdir, name = "bdir", cha = { is_dir = true } }
-M.entry(nil, { args = { "cancel" } })
-assert((last_cmd() or ""):match("unsquish%.sh%s+%-%-cancel$"),
-  "cancel with no archive under the cursor sends a bare --cancel")
-reset()
-cx.active.current.hovered = { url = d1 .. ".sqsh", name = "x.sqsh", cha = { is_dir = false } }
-M.entry(nil, { args = { "cancel" } })
-assert((last_cmd() or ""):match("unsquish%.sh%s+%-%-cancel%s+" .. shquote(d1 .. ".sqsh")),
-  "cancel of a hovered .sqsh names that archive")
-DRY = false
+FAKE_CHILD = { { "phase hash\n", 0 }, { "10\n", 0 }, { "50\n", 0 }, { "100\n", 0 } }
+CANCEL_AT = 3 -- iterations 1-2 report the phase and 10%; the 3rd cancels
+cx.active.selected = { d2 }
+M.entry(nil, { args = { "build" } })
+assert(TERMINATED == 1, "pane-C cancellation SIGTERMs the child")
+assert(#TASKS == 1 and TASKS[1].seq[1] == "w100" and TASKS[1].seq[2] == "p10",
+  "phases reported before the cancel survive it")
+assert(TASKS[1].succeeded == 0, "a cancelled run does not succeed its open task")
+assert(notif_has("Cancelled"), "a live-cancelled run notifies Cancelled")
+FAKE_CHILD, CANCEL_AT = nil, nil
 
--- A bare cancel with nothing running is a failure the user hears, not a silent no-op.
+-- terminate() on an already-reaped child returns (false, err): tolerate it,
+-- still reap, still report.
 reset()
-cx.active.current.hovered = nil
-M.entry(nil, { args = { "cancel" } })
-assert(notif_has("Nothing running"), "a bare cancel with nothing running reports it")
-assert(last_level() == "error", "a cancel that stopped nothing is an error")
+FAKE_CHILD = { { "phase hash\n", 0 }, { "10\n", 0 }, { "50\n", 0 }, { "100\n", 0 } }
+FAKE_TERMINATE = { false, "already reaped" }
+CANCEL_AT = 3
+cx.active.selected = { d2 }
+M.entry(nil, { args = { "build" } })
+assert(TERMINATED == 1 and notif_has("Cancelled"),
+  "a failed terminate() is tolerated; the run is still reaped and reported")
+FAKE_CHILD, FAKE_TERMINATE, CANCEL_AT = nil, nil, nil
 
 -- ── verify: `squish --check <file>` ───────────────────────────────────────────
 -- KDE's context menu has Verify; without this the plugin has no way to check a
@@ -525,7 +597,7 @@ DRY = false
 os.execute("rm -rf " .. shquote(RUNTIME) .. " " .. shquote(d1) .. " " .. shquote(d1 .. ".sqsh") .. " " ..
   shquote(d1 .. ".sqsh.sha256") .. " " .. shquote(parent) .. " " .. shquote(d2) .. " " ..
   shquote(d2 .. ".sqsh") .. " " .. shquote(emitter) .. " " .. shquote(build_emitter) .. " " ..
-  shquote(check_emitter) .. " " .. shquote(bdir) .. " /tmp/extract_pick_dir")
+  shquote(check_emitter) .. " /tmp/extract_pick_dir")
 
 if fails == 0 then
   print("OK: " .. arg[0]:match("[^/]+$"))

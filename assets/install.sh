@@ -49,6 +49,15 @@ do_install() {
     fi
   done
 
+  # Install the yazi plugin when a yazi config dir exists
+  if [[ -d $HOME/.config/yazi ]]; then
+    local plugin_dir="$HOME/.config/yazi/plugins/squish.yazi" file
+    for file in main.lua keymap.example.toml; do
+      echo "  -> $plugin_dir/$file"
+      install -Dm 644 "squish.yazi/$file" "$plugin_dir/$file"
+    done
+  fi
+
   # Refresh KDE cache if tools exist
   found_kde_tool=false
   for cmd in kbuildsycoca6 kbuildsycoca5; do
@@ -81,6 +90,7 @@ do_uninstall() {
   for desktop in "${DESKTOPS[@]}"; do
     rm -f "$KDE_DIR/$desktop"
   done
+  rm -f "$HOME/.config/yazi/plugins/squish.yazi/main.lua"
   echo "Uninstalled successfully."
 }
 

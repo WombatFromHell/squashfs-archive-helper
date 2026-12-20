@@ -1,5 +1,5 @@
 PROJECT = squashfs-archive-helper
-VERSION = 1.6.11
+VERSION = 1.6.15
 #
 SRC_DIR = src
 ASSET_DIR = assets
@@ -29,6 +29,10 @@ build: clean
 	# Stamp the version into the declaration, which is `declare -r VERSION="dev"`
 	# in the sources: anchoring on `^VERSION=` never matched, so packages shipped "dev".
 	sed -i 's/VERSION="dev"/VERSION="$(VERSION)"/' $(BUILD_DIR)/*.sh
+	# Same for the yazi plugin; the grep guard fails the build on a drifted
+	# placeholder instead of silently shipping "dev" like the anchoring bug above.
+	grep -q 'VERSION = "dev"' $(BUILD_DIR)/squish.yazi/main.lua
+	sed -i 's/VERSION = "dev"/VERSION = "$(VERSION)"/' $(BUILD_DIR)/squish.yazi/main.lua
 	@echo "Built $(PROJECT) @ $(VERSION) in $(BUILD_DIR)"
 
 install: build

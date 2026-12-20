@@ -56,4 +56,3 @@ make_source() { printf 'data\n' >"$WORK/data/src.txt"; }
   run ! grep -q '^100$' <<<"$OUT"
   run ! grep -q 'Extracting' "$RECEIPT"
 }
-
