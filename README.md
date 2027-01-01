@@ -8,7 +8,7 @@ A set of bash wrappers with KDE service-menu integration for managing SquashFS a
 - **Integrity First**: Automatically generates and verifies `.sha256` checksums during creation, extraction, and mounting.
 - **FUSE Mounting**: Seamlessly mount/unmount SquashFS images using `squashfuse` without root privileges.
 - **Adaptive UI**: Displays graphical progress bars via `yad` or `zenity` when available, falling back to a detailed CLI view.
-- **Desktop Integration**: Includes a `.desktop` file for KDE (Dolphin/Konqueror) context menu actions: **Verify**, **Extract**, **Mount**, **Unmount**, **Build**, and **Build with options**. Each file's actions are grouped into one **Squish** submenu (`X-KDE-Submenu`) placed at the top level of the menu (`X-KDE-Priority=TopLevel`) rather than inside KDE's **Actions** submenu.
+- **Desktop Integration**: Includes a `.desktop` file for KDE (Dolphin/Konqueror) context menu actions: **Verify**, **Extract**, **Mount**, **Unmount**, **Build**, and **Build with options**. Each file's actions are grouped into one **Squish** submenu (`X-KDE-Submenu`) placed at the top level of the menu (`X-KDE-Priority=TopLevel`) rather than inside KDE's **Actions** submenu. The same six actions ship as **Squish: *** scripts for the [Luciole](https://github.com/noctalia-dev/luciole) file manager (`assets/luciole/`), installed to `$(XDG_DATA_HOME)/luciole/scripts/` when `luciole` is on `PATH` (the KIO menus likewise need `dolphin` on `PATH`). When `noctalia` is also on `PATH`, they are instead deployed as just two top-level `Squish` / `Unsquish` hubs backed by a `noctalia dmenu` picker (`assets/luciole-menu.sh`). Either way only our own files are ever installed or removed, so other Luciole script collections are untouched.
 
 ## Dependencies
 

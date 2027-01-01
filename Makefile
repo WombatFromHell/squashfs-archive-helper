@@ -1,5 +1,5 @@
 PROJECT = squashfs-archive-helper
-VERSION = 1.6.15
+VERSION = 1.6.16
 #
 SRC_DIR = src
 ASSET_DIR = assets
@@ -21,8 +21,12 @@ build: clean
 	mkdir -p $(BUILD_DIR)
 	install -m 755 $(SRC_DIR)/*.sh $(BUILD_DIR)
 	install -m 755 $(ASSET_DIR)/install.sh $(BUILD_DIR)
-	install -m 755 $(ASSET_DIR)/squashfs-dir-actions.desktop $(BUILD_DIR)
-	install -m 755 $(ASSET_DIR)/squashfs-file-actions.desktop $(BUILD_DIR)
+	install -d -m 755 $(BUILD_DIR)/kio
+	install -m 755 $(ASSET_DIR)/kio/*.desktop $(BUILD_DIR)/kio
+	# Luciole display names contain spaces, so expand them with find, not a glob.
+	install -d -m 755 $(BUILD_DIR)/luciole
+	find $(ASSET_DIR)/luciole -mindepth 1 -maxdepth 1 -type f -exec install -m 755 {} $(BUILD_DIR)/luciole/ \;
+	install -m 755 $(ASSET_DIR)/luciole-menu.sh $(BUILD_DIR)
 	install -m 644 LICENSE README.md $(BUILD_DIR)
 	install -d -m 755 $(BUILD_DIR)/squish.yazi
 	install -m 644 $(wildcard squish.yazi/*) $(BUILD_DIR)/squish.yazi
@@ -40,9 +44,11 @@ install: build
 
 lint:
 	shellcheck ./src/*.sh ./assets/*.sh ./tests/*.bash ./tests/*.bats
+	find ./assets/luciole -mindepth 1 -maxdepth 1 -type f -exec shellcheck {} +
 
 format: lint
 	shfmt -i 2 -w $(SRC_DIR)/*.sh $(ASSET_DIR)/*.sh $(TEST_DIR)/*.bash $(TEST_DIR)/*.bats
+	find ./assets/luciole -mindepth 1 -maxdepth 1 -type f -exec shfmt -i 2 -w {} +
 	prettier -w ./*.md ./.github/workflows/*.yml
 
 test:

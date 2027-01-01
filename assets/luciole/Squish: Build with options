@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Luciole: mirrors kio/squashfs-dir-actions.desktop [build-squashfs-ask].
+# Luciole passes native paths as "$@"; --kio only keeps squish's multi-source
+# archive-* naming (uri_to_path passes plain paths through untouched).
+set -u
+
+if (($# < 1)); then
+  echo "Squish: Build with options: select at least one file or directory." >&2
+  exit 1
+fi
+if ! command -v squish &>/dev/null; then
+  echo "Squish: Build with options: 'squish' is not on PATH." >&2
+  exit 1
+fi
+
+exec squish --prompt --kio "$@"

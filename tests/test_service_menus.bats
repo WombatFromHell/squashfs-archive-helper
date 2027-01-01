@@ -2,7 +2,7 @@
 # The service menus are data, not code, but kio quietly drops an id listed in
 # Actions whose [Desktop Action] group is missing, so the pairing is asserted.
 
-assets_dir() { echo "$BATS_TEST_DIRNAME/../assets"; }
+assets_dir() { echo "$BATS_TEST_DIRNAME/../assets/kio"; }
 
 @test "every action id in Actions has a group with a Name and Exec" {
   for file in "$(assets_dir)"/squashfs-*-actions.desktop; do

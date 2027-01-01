@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Luciole: mirrors kio/squashfs-file-actions.desktop [mount-squashfs].
+set -u
+
+if (($# != 1)); then
+  echo "Squish: Mount: select exactly one SquashFS archive." >&2
+  exit 1
+fi
+if ! command -v squish &>/dev/null; then
+  echo "Squish: Mount: 'squish' is not on PATH." >&2
+  exit 1
+fi
+
+exec squish -m --open "$1"

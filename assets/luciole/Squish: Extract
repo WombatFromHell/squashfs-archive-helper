@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Luciole: mirrors kio/squashfs-file-actions.desktop [extract-squashfs].
+set -u
+
+if (($# != 1)); then
+  echo "Squish: Extract: select exactly one SquashFS archive." >&2
+  exit 1
+fi
+if ! command -v unsquish &>/dev/null; then
+  echo "Squish: Extract: 'unsquish' is not on PATH." >&2
+  exit 1
+fi
+
+exec unsquish "$1"
